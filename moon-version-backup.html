@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jupiter 2011: Black Box</title>
+<style>
+  :root{--bg:#0b0710;--fg:#ffd9a0;--accent:#ff8a3d;--dim:#8a6a52}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"Courier New",monospace;overflow:hidden}
+  canvas#c{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+  #vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.85) 100%)}
+  #danger{position:fixed;inset:0;pointer-events:none;background:#a00;opacity:0;mix-blend-mode:multiply}
+  #static{position:fixed;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.18) 0 2px,rgba(0,0,0,.25) 2px 4px)}
+  .hud{position:fixed;pointer-events:none;text-shadow:2px 2px 0 #000;font-size:14px;letter-spacing:1px}
+  #obj{top:14px;left:16px;max-width:60vw;line-height:1.5}
+  #obj b{color:var(--accent)}
+  #stats{top:14px;right:16px;text-align:right;line-height:1.6}
+  #bar{display:inline-block;width:120px;height:10px;border:2px solid var(--fg);vertical-align:middle;background:#000}
+  #bar i{display:block;height:100%;width:100%;background:var(--accent)}
+  #cross{top:50%;left:50%;width:6px;height:6px;margin:-3px 0 0 -3px;background:var(--fg);opacity:.7}
+  #toast{white-space:pre-line;bottom:90px;left:50%;transform:translateX(-50%);text-align:center;font-size:16px;opacity:0;transition:opacity .4s;color:#fff}
+  #hint{bottom:14px;left:16px;color:var(--dim);font-size:12px}
+  #dlg{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);width:min(760px,calc(100vw - 32px));background:rgba(8,4,12,.92);border:3px solid var(--accent);padding:16px 20px;display:none;box-shadow:6px 6px 0 #000}
+  #dlg h3{margin:0 0 8px;color:var(--accent);font-size:15px;letter-spacing:2px}
+  #dlg p{margin:0;min-height:66px;line-height:1.55;font-size:16px;white-space:pre-wrap}
+  #dlg small{display:block;margin-top:8px;color:var(--dim);text-align:right}
+  .screen{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(7,3,10,.94);z-index:5}
+  .screen h1{font-size:clamp(30px,6vw,64px);margin:0 0 6px;color:var(--accent);letter-spacing:4px;text-shadow:4px 4px 0 #000,0 0 24px rgba(255,138,61,.4)}
+  .screen h2{margin:0 0 28px;font-weight:normal;color:var(--dim);letter-spacing:3px;font-size:14px}
+  .screen p{max-width:560px;line-height:1.6;color:var(--fg)}
+  button{font:inherit;font-size:18px;letter-spacing:2px;color:#1a0d05;background:var(--accent);border:0;padding:12px 26px;margin:6px;cursor:pointer;box-shadow:4px 4px 0 #000}
+  button:hover,button:focus-visible{background:#ffb06e;outline:2px solid #fff}
+  button.alt{background:#3b2a45;color:var(--fg)}
+  .keys{color:var(--dim);font-size:13px;margin-top:22px;line-height:1.8}
+  #menu{display:flex}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div><div id="danger"></div><div id="static"></div>
+
+<div class="hud" id="obj"></div>
+<div class="hud" id="stats"></div>
+<div class="hud" id="cross"></div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">WASD move · SHIFT sprint · MOUSE look · F flashlight · E interact</div>
+<div id="dlg"><h3 id="dlgT"></h3><p id="dlgP"></p><small>[E] / [SPACE] / CLICK to continue</small></div>
+
+<div class="screen" id="menu">
+  <h1>JUPITER 2011</h1>
+  <h2>BLACK BOX · A PIXEL 3D GAME</h2>
+  <p>Five creators went live from Jupiter and never came back. All that returned was the black box. Recover it. Do not stop moving when the lights go out.</p>
+  <div>
+    <button id="bStory">STORY MODE</button>
+    <button id="bExplore" class="alt">EXPLORE MODE</button>
+  </div>
+  <div class="keys">Story: find 5 recordings, evade the Kies, reach the ship.<br>Explore: no enemies. Collect 12 samples, find 4 landmarks.<br>All characters in this game are fictional.</div>
+</div>
+<div class="screen" id="over">
+  <h1 id="overT">SIGNAL LOST</h1>
+  <h2 id="overS"></h2>
+  <p id="overP"></p>
+  <div><button id="bRetry">TRY AGAIN</button><button id="bMenu" class="alt">MAIN MENU</button></div>
+</div>
+<div class="screen" id="pause">
+  <h1>PAUSED</h1>
+  <h2>CLICK TO RESUME</h2>
+  <div><button id="bResume">RESUME</button><button id="bMenu2" class="alt">MAIN MENU</button></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const PIXEL = 4;               // each game pixel = 4 screen pixels
+const WORLD = 190;             // half-size of the playable area
+
+/* ---------- renderer (low-res + nearest-neighbour upscale = pixel look) ---------- */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:false, powerPreference:'high-performance'});
+renderer.setPixelRatio(1);
+const scene = new THREE.Scene();
+const FOG = 0x3a1a12;
+scene.background = new THREE.Color(FOG);
+scene.fog = new THREE.Fog(FOG, 18, 150);
+const camera = new THREE.PerspectiveCamera(72, 16/9, 0.1, 1200);
+scene.add(camera);
+function resize(){
+  const w = Math.max(160, Math.floor(innerWidth/PIXEL)), h = Math.max(90, Math.floor(innerHeight/PIXEL));
+  renderer.setSize(w, h, false);
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- helpers ---------- */
+function rng(seed){ let s = seed>>>0; return () => (s = (s*1664525 + 1013904223)>>>0) / 4294967296; }
+const R = rng(2011);
+function H(x, z){
+  const d = Math.hypot(x, z), f = Math.min(1, Math.max(0, (d-14)/26));
+  const h = Math.sin(x*.045)*3.4 + Math.cos(z*.052)*3.1 + Math.sin((x+z)*.1)*1.3 + Math.sin(x*.013)*Math.cos(z*.017)*9;
+  return h*f;
+}
+const flat = c => new THREE.MeshLambertMaterial({color:c, flatShading:true});
+const glow = c => new THREE.MeshBasicMaterial({color:c, fog:false});
+
+/* ---------- lights ---------- */
+scene.add(new THREE.AmbientLight(0x6a4a50, 0.55));
+const sun = new THREE.DirectionalLight(0xffb27a, 0.55); sun.position.set(-60, 90, -40); scene.add(sun);
+const torch = new THREE.SpotLight(0xfff2cf, 1.6, 70, 0.42, 0.45, 1);
+torch.position.set(0.25, -0.2, 0); torch.target.position.set(0, 0, -6);
+camera.add(torch); camera.add(torch.target);
+
+/* ---------- terrain ---------- */
+(function buildTerrain(){
+  const g = new THREE.PlaneGeometry(WORLD*2+80, WORLD*2+80, 110, 110);
+  g.rotateX(-Math.PI/2);
+  const p = g.attributes.position, col = new Float32Array(p.count*3);
+  const bands = [0x7a3b22, 0x944a2a, 0xb05d30, 0xc77a3f, 0x9b5a3a, 0xd49358];
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i), z=p.getZ(i), h=H(x,z);
+    p.setY(i, h);
+    const b = Math.floor(((h+9)/22 + Math.sin(z*.05+x*.01)*.15)*bands.length);
+    const c = new THREE.Color(bands[Math.max(0, Math.min(bands.length-1, b))]);
+    col[i*3]=c.r; col[i*3+1]=c.g; col[i*3+2]=c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors:true, flatShading:true})));
+})();
+
+/* ---------- Jupiter in the sky (banded, nearest-filtered) ---------- */
+(function buildJupiter(){
+  const c = document.createElement('canvas'); c.width = 32; c.height = 64;
+  const x = c.getContext('2d');
+  const pal = ['#e8c39a','#c98a5a','#f0d9b5','#a8613d','#d9a273','#8c4a2f','#e3b88a'];
+  for(let y=0;y<64;y++){ x.fillStyle = pal[(Math.floor(y/5)+ (y%11<2?1:0))%pal.length]; x.fillRect(0,y,32,1); }
+  x.fillStyle='#b8402a'; x.fillRect(18,38,7,4); x.fillStyle='#d9694a'; x.fillRect(19,39,5,2);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+  const m = new THREE.Mesh(new THREE.SphereGeometry(130, 24, 16), new THREE.MeshBasicMaterial({map:t, fog:false}));
+  m.position.set(260, 230, -520); m.rotation.z = .25; scene.add(m);
+  jupiter = m;
+  // stars
+  const sg = new THREE.BufferGeometry(), sp = [];
+  for(let i=0;i<260;i++){ const a=R()*Math.PI*2, e=R()*1.2+.1, r=900; sp.push(Math.cos(a)*Math.cos(e)*r, Math.sin(e)*r, Math.sin(a)*Math.cos(e)*r); }
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(sp,3));
+  scene.add(new THREE.Points(sg, new THREE.PointsMaterial({color:0xffe9c8, size:1.5, sizeAttenuation:false, fog:false})));
+})();
+var jupiter;
+
+/* ---------- scenery ---------- */
+const solid = [];   // {x,z,r} simple circle colliders
+function onGround(o, x, z, dy=0){ o.position.set(x, H(x,z)+dy, z); return o; }
+(function scatter(){
+  const rockMat = [flat(0x6b3a2a), flat(0x84472f), flat(0x5a3328)];
+  for(let i=0;i<260;i++){
+    const x=(R()*2-1)*WORLD, z=(R()*2-1)*WORLD; if(Math.hypot(x,z)<18) continue;
+    const s=.6+R()*2.6;
+    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s,0), rockMat[i%3]);
+    onGround(m,x,z,s*.45); m.rotation.set(R()*3,R()*3,R()*3); m.scale.y=.7+R()*.6; scene.add(m);
+    if(s>1.8) solid.push({x,z,r:s*.9});
+  }
+  // tall spires
+  for(let i=0;i<40;i++){
+    const x=(R()*2-1)*WORLD, z=(R()*2-1)*WORLD; if(Math.hypot(x,z)<30) continue;
+    const h=6+R()*14, m=new THREE.Mesh(new THREE.CylinderGeometry(.5,1.6+R(),h,5), flat(0x7d4530));
+    onGround(m,x,z,h/2-.5); scene.add(m); solid.push({x,z,r:1.8});
+  }
+  // dead-glass crystals (decor)
+  for(let i=0;i<70;i++){
+    const x=(R()*2-1)*WORLD, z=(R()*2-1)*WORLD; if(Math.hypot(x,z)<22) continue;
+    const m=new THREE.Mesh(new THREE.ConeGeometry(.35,1.6+R()*1.4,4), new THREE.MeshLambertMaterial({color:0x46b9c9, emissive:0x0d3a44, flatShading:true}));
+    onGround(m,x,z,.8); m.rotation.z=(R()-.5)*.5; scene.add(m);
+  }
+})();
+
+/* ---------- landing ship + beacon at origin ---------- */
+const beaconLight = new THREE.PointLight(0xffffff, 0, 60, 1.5);
+const beaconMat = new THREE.MeshBasicMaterial({color:0x553322, fog:false});
+(function buildShip(){
+  const g = new THREE.Group();
+  const hull = flat(0xcfc7bd), dark = flat(0x3b3a46), trim = flat(0xd9532f);
+  const add = (geo, mat, x,y,z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z); g.add(m); return m; };
+  add(new THREE.BoxGeometry(9,3.2,5), hull, 0,2.4,0);
+  add(new THREE.BoxGeometry(3,2.2,3.6), dark, 4.8,2.4,0);
+  add(new THREE.BoxGeometry(9.2,.5,5.2), trim, 0,3.9,0);
+  add(new THREE.BoxGeometry(.7,.5,.5), glow(0xffd27a), 5.3,3.1,1.2);
+  for(const sx of [-3.5,3.5]) for(const sz of [-2.4,2.4]) add(new THREE.BoxGeometry(.5,1.4,.5), dark, sx,.5,sz);
+  // beacon mast
+  add(new THREE.CylinderGeometry(.18,.28,9,6), dark, -6,4.5,0);
+  add(new THREE.Mesh(new THREE.SphereGeometry(.7,8,6), beaconMat).geometry, beaconMat, -6,9.4,0);
+  g.position.set(0, H(0,0), 0); scene.add(g);
+  beaconLight.position.set(-6, H(0,0)+9.4, 0); scene.add(beaconLight);
+  solid.push({x:0,z:0,r:5.5});
+})();
+
+/* ---------- landmarks (explore mode) + wrecks ---------- */
+const landmarks = [];
+function mkLandmark(name, x, z, build){
+  const g = new THREE.Group(); build(g); onGround(g,x,z); scene.add(g);
+  landmarks.push({name,x,z,found:false,g});
+}
+mkLandmark('The Monolith', 95, -70, g => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(2.6,13,1.2), flat(0x15121a)); m.position.y=6.5; g.add(m);
+  const e = new THREE.Mesh(new THREE.BoxGeometry(2.7,.25,1.3), glow(0xff8a3d)); e.position.y=10; g.add(e);
+  solid.push({x:95,z:-70,r:2});
+});
+mkLandmark('Dead Antenna Array', -110, -40, g => {
+  for(let i=0;i<5;i++){ const m=new THREE.Mesh(new THREE.CylinderGeometry(.1,.15,10+i*2,5), flat(0xb9b2a8)); m.position.set(i*3-6,(10+i*2)/2,Math.sin(i)*2); m.rotation.z=(i-2)*.08; g.add(m); }
+  const d = new THREE.Mesh(new THREE.CylinderGeometry(4,.3,1.2,10), flat(0xd8d0c4)); d.position.set(0,5,6); d.rotation.x=.9; g.add(d);
+});
+mkLandmark('The Sink', 30, 130, g => {
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(9,2.2,5,12), flat(0x5a2c20)); ring.rotation.x=Math.PI/2; ring.position.y=.8; g.add(ring);
+  const pit = new THREE.Mesh(new THREE.CylinderGeometry(7.5,7.5,.4,12), new THREE.MeshBasicMaterial({color:0x050205})); pit.position.y=.7; g.add(pit);
+});
+mkLandmark('Wrecked Studio Pod', -70, 100, g => {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(7,3,4), flat(0x9e9a96)); b.position.y=1.4; b.rotation.z=.2; g.add(b);
+  const r = new THREE.Mesh(new THREE.BoxGeometry(2.4,.4,3.6), glow(0xff3b6e)); r.position.set(-1,3.4,0); r.rotation.z=.2; g.add(r);
+  const lens = new THREE.Mesh(new THREE.BoxGeometry(.6,.6,.6), flat(0x111)); lens.position.set(3.6,1.8,1); g.add(lens);
+  solid.push({x:-70,z:100,r:3.6});
+});
+
+/* ---------- collectables ---------- */
+const samples = [];   // explore
+function mkSample(x,z){
+  const g = new THREE.Group();
+  const c = new THREE.Mesh(new THREE.OctahedronGeometry(.55,0), new THREE.MeshBasicMaterial({color:0x7cf3ff, fog:false}));
+  c.position.y = 1.2; g.add(c);
+  const l = new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,26,4), new THREE.MeshBasicMaterial({color:0x7cf3ff, transparent:true, opacity:.28}));
+  l.position.y = 13; g.add(l);
+  onGround(g,x,z); scene.add(g);
+  return {x,z,g,c,got:false};
+}
+const logs = [];      // story
+function mkLog(i,x,z){
+  const g = new THREE.Group();
+  const b = new THREE.Mesh(new THREE.BoxGeometry(.9,.6,.9), new THREE.MeshBasicMaterial({color:0xff9a3c, fog:false}));
+  b.position.y = 1; g.add(b);
+  const l = new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,40,4), new THREE.MeshBasicMaterial({color:0xff9a3c, transparent:true, opacity:.3}));
+  l.position.y = 20; g.add(l);
+  onGround(g,x,z); scene.add(g);
+  return {i,x,z,g,b,got:false};
+}
+function placeAround(n, rMin, rMax, avoid=[]){
+  const out=[]; let guard=0;
+  while(out.length<n && guard++<500){
+    const a=R()*Math.PI*2, r=rMin+R()*(rMax-rMin), x=Math.cos(a)*r, z=Math.sin(a)*r;
+    if(Math.abs(x)>WORLD-10||Math.abs(z)>WORLD-10) continue;
+    if(out.some(p=>Math.hypot(p.x-x,p.z-z)<45)) continue;
+    if(solid.some(s=>Math.hypot(s.x-x,s.z-z)<s.r+3)) continue;
+    out.push({x,z});
+  }
+  return out;
+}
+
+/* ---------- the keis ---------- */
+const keis = [];
+const kieFaceTex = (() => {
+  const c=document.createElement('canvas'); c.width=c.height=32; const x=c.getContext('2d');
+  x.fillStyle='#e6b13a'; x.fillRect(0,0,32,32);
+  x.fillStyle='#fff3c8'; x.fillRect(7,10,6,4); x.fillRect(19,10,6,4);   // eyes
+  x.fillStyle='#2a1604'; x.fillRect(9,11,3,3); x.fillRect(21,11,3,3);   // pupils
+  x.fillStyle='#8a5a12'; x.fillRect(6,7,8,2); x.fillRect(18,7,8,2);     // brows
+  x.fillRect(15,14,2,6);                                                // nose
+  x.fillStyle='#3a1006'; x.fillRect(12,22,8,6); x.fillStyle='#8c2a1a'; x.fillRect(13,23,6,4); // open "ooh" mouth
+  const t=new THREE.CanvasTexture(c); t.magFilter=THREE.NearestFilter; t.minFilter=THREE.NearestFilter; return t;
+})();
+function mkKei(){
+  const g = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({color:0xd9a22b, emissive:0x3a2406, flatShading:true});
+  const dark = new THREE.MeshLambertMaterial({color:0x8a6414, flatShading:true});
+  const add = (geo, mat, x,y,z) => { const m=new THREE.Mesh(geo, mat); m.position.set(x,y,z); g.add(m); return m; };
+  add(new THREE.BoxGeometry(.5,3.0,.34), gold, 0,1.5,0);                       // shaft
+  for(let i=0;i<4;i++) add(new THREE.BoxGeometry(.32,.26,.3), dark, .38,.4+i*.55,0); // key teeth
+  add(new THREE.BoxGeometry(.7,.18,.45), dark, 0,2.95,0);                      // collar
+  const head = add(new THREE.SphereGeometry(.95,9,7), gold, 0,3.85,0); head.scale.set(1,1.12,.95);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(1.35,1.5), new THREE.MeshBasicMaterial({map:kieFaceTex, fog:false}));
+  face.position.set(0,3.9,.82); g.add(face);
+  g.visible = false; scene.add(g);
+  return {g, x:0, z:0, active:false, lit:false, seen:0, phase:Math.random()*6, jT:Math.random()*2, pan:null};
+}
+for(let i=0;i<6;i++) keis.push(mkKei());
+
+/* ---------- game state ---------- */
+const S = {
+  mode:null, playing:false, paused:false, dialog:false,
+  pos:new THREE.Vector3(0,0,14), yaw:Math.PI, pitch:0, vy:0,
+  stamina:1, torch:true, logs:0, samples:0, found:0, t:0,
+  checkpoint:{x:0,z:14}, ending:false, toastT:0, dead:false, kills:0
+};
+const keysDown = {};
+let chantT = 12;
+const dlgState = {lines:[], i:0, title:'', typed:0, cb:null, full:false};
+
+/* ---------- story text: ODYSSEY 9 (all characters fictional) ---------- */
+const INTRO = [
+  ['COMMANDER DEX DALLOWAY · POD LOG', 'My name is Dex Dalloway. I commanded Odyssey 9. We launched from Cape Canaveral on March 23, 2011 under a total media blackout, on an Atlas V 451 that is in no catalogue. An experimental plasma drive and a subspace distortion put us in Jupiter orbit in about 72 hours.'],
+  ['COMMANDER DEX DALLOWAY · POD LOG', 'It is August 29, 2011. The ship is gone. I held the armory for hours, then Jupiter crushed the hull and I got out in the only pod that still worked. I am the only one who got out.'],
+  ['COMMANDER DEX DALLOWAY · POD LOG', 'The crew recorders were thrown across this moon: Teddy, Mateo, Maya, Brix. Flight Director Stewart is on the pod radio. If I can recover them, someone will know what the Kies did to us. Light holds them. Keep your torch on them.']
+];
+const LOGS = [
+  ['TEDDY WATTS · FLIGHT ENGINEER · CAMERA ROOM', ['Whoa. WHOA. Houston, there is a thing outside the camera room window. It is tall, it is gold, it is shaped like a KEY.', 'Do not freak out, nobody freak out. It is just standing there. It is looking at me. Why is it LOOKING at me?', 'Okay I screamed. I am sorry, I screamed. Why are there so many of them now? They are all over the hull. The airlock! Somebody seal the', '*** SIGNAL LOST ***']],
+  ['MATEO O. ALGO · MISSION SPECIALIST · FORWARD SECTION', ['I am restabilizing cabin pressure up front. Teddy, copy? Teddy?', 'Something is chanting in the vents. Keys, keys, keys. O Algo. O Algo. They are saying my name.', 'HELP! THE KEYS ARE CHASING ME! THEY ARE CHASING ME!', '*** SIGNAL LOST ***']],
+  ['DR. MAYA MONROE · SCIENCE OFFICER · CARGO BAY', ['Cargo bay. I heard the commotion and came down with the sample containment kit. Teddy is... Teddy is not here. I count seven of them standing where he was.', 'They are not attacking. They are waiting. They are very good at waiting. They do not move when I look at them.', 'The lights are going out. I can hear movement in the dark. My comms are being cut. Dex? Dex, is that you, I', '*** SIGNAL LOST ***']],
+  ['BRIX TANNER · PILOT · COCKPIT', ['Houston, Odyssey 9. Mayday, mayday. Hull breached, crew separated, I need a vector home and I do not think I have one.', 'Mateo is back. Mateo is at the door, he says it is safe to open. But Mateo is also screaming in the forward section. Two Mateos.', 'They learned our voices. Do not open the door. If you hear a voice you know, do not open the', '*** SIGNAL LOST ***']],
+  ['FLIGHT DIRECTOR N. STEWART · HOUSTON RADIO', ['Commander Dalloway, this is Houston. We have your pod beacon. Odyssey 9 is classified above top secret.', 'You will be told to sign something and keep quiet about Jupiter. I am sorry, Dex. I need you to sign it.', 'Get back to the pod. Your beacon will hold them off. Do not answer if they speak in a voice you know.', '*** END OF TRANSMISSION ***']]
+];
+const OUTRO = [
+  ['BEACON ONLINE', 'The mast flares white. Every Kie on the field stops, turns, and stands facing the light until it is dark again.'],
+  ['FLIGHT DIRECTOR N. STEWART', 'We have the black box. All five recordings. Odyssey 9 never happened. You never came here. I will see you at the debrief.'],
+  ['FAN FILE · 2026', 'The recording leaks fifteen years later. Online, they say the dead crew were cloned and given new lives as internet streamers so that nobody would suspect. They say Mateo was never cloned: the Kies kept his DNA, and a clone would be a homing beacon.'],
+  ['FAN FILE · 2026', 'They say the Commander is the real survivor. He signed the paper. He sits on camera every night and never says the word Jupiter.\n\nTHE JUPITER INCIDENT, 2011. FILED AS FICTION. FOR NOW.']
+];
+const KIE_CHANTS = ['"Keys, keys, keys..."', '"O Algo... O Algo..."', 'Something is saying your name.', 'It sounds exactly like someone you know.'];
+const LANDMARK_LORE = {
+  'The Monolith': 'A black slab, humming. Scratched into it: O ALGO.',
+  'Dead Antenna Array': 'Odyssey 9 relay. Its last uplink went to Houston at 7:30 AM.',
+  'The Sink': 'Dozens of airlock-sized keyholes. They all face the pit.',
+  'Wrecked Studio Pod': 'A camera, still recording. The lens points at the door.'
+};
+
+/* ---------- UI ---------- */
+function toast(t, ms=3200){ const e=$('toast'); e.textContent=t; e.style.opacity=1; S.toastT=ms/1000; }
+function setObj(){
+  if(S.mode==='story'){
+    const left = 5 - S.logs;
+    $('obj').innerHTML = left>0 ? `<b>OBJECTIVE</b><br>Recover the black box recordings (${S.logs}/5).<br>Follow the orange beams.` : `<b>OBJECTIVE</b><br>All recordings found. <b>Return to your pod!</b><br>Follow the white beacon.`;
+  } else {
+    $('obj').innerHTML = `<b>SURVEY</b><br>Samples: ${S.samples}/12 · Landmarks: ${S.found}/4`;
+  }
+}
+function showDialog(title, lines, cb){
+  S.dialog = true; dlgState.title = title; dlgState.lines = lines.slice(); dlgState.i = 0; dlgState.typed = 0; dlgState.cb = cb||null; dlgState.full=false;
+  $('dlgT').textContent = title; $('dlg').style.display = 'block'; $('static').style.opacity = .12;
+}
+function advanceDialog(){
+  if(!S.dialog) return;
+  const line = dlgState.lines[dlgState.i] || '';
+  if(dlgState.typed < line.length){ dlgState.typed = line.length; return; }
+  dlgState.i++; dlgState.typed = 0;
+  if(dlgState.i >= dlgState.lines.length){
+    $('dlg').style.display='none'; S.dialog=false; $('static').style.opacity=0;
+    const cb = dlgState.cb; dlgState.cb=null; if(cb) cb();
+  }
+}
+function tickDialog(dt){
+  if(!S.dialog) return;
+  const line = dlgState.lines[dlgState.i]; if(line==null) return;
+  dlgState.typed = Math.min(line.length, dlgState.typed + dt*60);
+  $('dlgP').textContent = line.slice(0, Math.floor(dlgState.typed));
+}
+function showScreen(id){ for(const s of ['menu','over','pause']) $(s).style.display = (s===id)?'flex':'none'; }
+
+/* ---------- audio (tiny synth, starts on first click) ---------- */
+let AC=null, drone=null, droneGain=null, hissGain=null;
+function audioStart(){
+  if(AC) return;
+  try{
+    AC = new (window.AudioContext||window.webkitAudioContext)();
+    drone = AC.createOscillator(); drone.type='sawtooth'; drone.frequency.value=48;
+    droneGain = AC.createGain(); droneGain.gain.value = .035;
+    const lp = AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=180;
+    drone.connect(lp); lp.connect(droneGain); droneGain.connect(AC.destination); drone.start();
+    const buf = AC.createBuffer(1, AC.sampleRate*1, AC.sampleRate), d = buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    const n = AC.createBufferSource(); n.buffer=buf; n.loop=true;
+    hissGain = AC.createGain(); hissGain.gain.value=0;
+    n.connect(hissGain); hissGain.connect(AC.destination); n.start();
+  }catch(e){}
+}
+function blip(f=660, len=.08, vol=.05){
+  if(!AC) return; const o=AC.createOscillator(), g=AC.createGain();
+  o.type='square'; o.frequency.value=f; g.gain.value=vol; g.gain.exponentialRampToValueAtTime(.0001, AC.currentTime+len);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime+len);
+}
+
+
+/* ---------- Kie sound effects ---------- */
+function jingle(vol=.05, pan=0){
+  if(!AC) return;
+  const t0=AC.currentTime, out=AC.createGain(); out.gain.value=vol;
+  let node=out; if(AC.createStereoPanner){ const p=AC.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,pan)); out.connect(p); node=p; }
+  node.connect(AC.destination);
+  const base=[2093,2637,3136,3951,4699];
+  for(let i=0;i<4+Math.floor(Math.random()*3);i++){
+    const o=AC.createOscillator(), g=AC.createGain(), st=t0+Math.random()*.12;
+    o.type=Math.random()<.5?'triangle':'sine'; o.frequency.value=base[i%base.length]*(0.97+Math.random()*.06);
+    g.gain.setValueAtTime(.0001,st); g.gain.exponentialRampToValueAtTime(.6,st+.005); g.gain.exponentialRampToValueAtTime(.0001,st+.28+Math.random()*.2);
+    o.connect(g); g.connect(out); o.start(st); o.stop(st+.55);
+  }
+}
+function kieScream(){
+  if(!AC) return;
+  const t0=AC.currentTime, o=AC.createOscillator(), f=AC.createBiquadFilter(), g=AC.createGain();
+  o.type='sawtooth'; o.frequency.setValueAtTime(260,t0); o.frequency.exponentialRampToValueAtTime(90,t0+1.2);
+  f.type='bandpass'; f.Q.value=6; f.frequency.setValueAtTime(900,t0); f.frequency.exponentialRampToValueAtTime(350,t0+1.2);
+  g.gain.setValueAtTime(.0001,t0); g.gain.exponentialRampToValueAtTime(.35,t0+.05); g.gain.exponentialRampToValueAtTime(.0001,t0+1.3);
+  o.connect(f); f.connect(g); g.connect(AC.destination); o.start(t0); o.stop(t0+1.4);
+  for(let i=0;i<5;i++) setTimeout(()=>jingle(.12), i*90);
+}
+const CHANT_WORDS = ['Keys. Keys. Keys.', 'O Algo. O Algo.', 'Keys, keys, keys, keys.', 'Oh Algo.'];
+function kieChant(vol=.8){
+  try{
+    if(!('speechSynthesis' in window)) return;
+    const u=new SpeechSynthesisUtterance(CHANT_WORDS[Math.floor(Math.random()*CHANT_WORDS.length)]);
+    u.pitch=.1; u.rate=.55; u.volume=vol; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }catch(e){}
+}
+
+/* ---------- start / reset ---------- */
+const pickups = {samples:[], logs:[]};
+function clearWorldItems(){
+  for(const s of pickups.samples) scene.remove(s.g);
+  for(const l of pickups.logs) scene.remove(l.g);
+  pickups.samples.length = 0; pickups.logs.length = 0;
+  for(const k of keis){ k.active=false; k.g.visible=false; }
+  for(const lm of landmarks) lm.found=false;
+  beaconLight.intensity = 0; beaconMat.color.set(0x553322);
+}
+function startGame(mode){
+  audioStart();
+  clearWorldItems();
+  Object.assign(S, {mode, playing:true, paused:false, dialog:false, stamina:1, torch:true, logs:0, samples:0, found:0, t:0, ending:false, dead:false});
+  S.pos.set(0,0,14); S.yaw=Math.PI; S.pitch=0; S.checkpoint={x:0,z:14};
+  const R2 = rng(mode==='story'?77:99);
+  const saveR = R; // placement uses the shared generator; fine for variety
+  if(mode==='story'){
+    const spots = placeAround(5, 55, 165);
+    spots.forEach((p,i)=> pickups.logs.push(mkLog(i,p.x,p.z)));
+    $('hint').style.display='block';
+    showScreen(null); $('menu').style.display='none';
+    lockPointer();
+    showDialog('INCOMING TRANSMISSION', INTRO.map(l=>l[1]).map((t,i)=>t), ()=>{ spawnKei(); toast('Find the glowing orange beams.'); });
+    dlgState.title = INTRO[0][0]; $('dlgT').textContent = INTRO[0][0];
+  } else {
+    const spots = placeAround(12, 25, 170);
+    spots.forEach(p=> pickups.samples.push(mkSample(p.x,p.z)));
+    showScreen(null); $('menu').style.display='none';
+    lockPointer();
+    toast('EXPLORE MODE · Collect samples (cyan beams). Discover landmarks.', 5000);
+  }
+  setObj();
+}
+function spawnKei(){
+  const k = keis.find(k=>!k.active); if(!k) return;
+  for(let tries=0; tries<20; tries++){
+    const a = Math.random()*Math.PI*2, r = 55+Math.random()*25;
+    const x = S.pos.x+Math.cos(a)*r, z = S.pos.z+Math.sin(a)*r;
+    if(Math.abs(x)<WORLD && Math.abs(z)<WORLD && Math.hypot(x,z)>25){ k.x=x; k.z=z; break; }
+  }
+  k.active = true; k.g.visible = true;
+}
+
+/* ---------- input ---------- */
+function lockPointer(){ try{ const p = canvas.requestPointerLock(); if(p && p.catch) p.catch(()=>{}); }catch(e){} }
+addEventListener('keydown', e => {
+  keysDown[e.code] = true;
+  if(e.code==='Space'||e.code==='KeyE'){ if(S.dialog){ advanceDialog(); e.preventDefault(); return; } }
+  if(e.code==='KeyF' && S.playing && !S.dialog){ S.torch = !S.torch; blip(S.torch?900:500,.05); }
+  if(e.code==='Escape' && S.playing){ /* browser releases the lock; pause shows via pointerlockchange */ }
+});
+addEventListener('keyup', e => { keysDown[e.code] = false; });
+addEventListener('mousemove', e => {
+  if(document.pointerLockElement!==canvas || !S.playing || S.dialog) return;
+  S.yaw -= e.movementX*.0024; S.pitch -= e.movementY*.0024;
+  S.pitch = Math.max(-1.3, Math.min(1.3, S.pitch));
+});
+$('dlg').addEventListener('click', advanceDialog);
+canvas.addEventListener('click', () => {
+  if(S.dialog){ advanceDialog(); return; }
+  if(S.playing && document.pointerLockElement!==canvas) lockPointer();
+});
+document.addEventListener('pointerlockchange', () => {
+  if(document.pointerLockElement!==canvas && S.playing && !S.dialog && !S.ending && !S.dead){ S.paused = true; showScreen('pause'); }
+});
+$('bStory').onclick = () => startGame('story');
+$('bExplore').onclick = () => startGame('explore');
+$('bRetry').onclick = () => { if(S.mode==='story') retryStory(); else startGame('explore'); };
+$('bMenu').onclick = $('bMenu2').onclick = () => { S.playing=false; S.paused=false; try{speechSynthesis.cancel();}catch(e){} document.exitPointerLock&&document.exitPointerLock(); clearWorldItems(); $('dlg').style.display='none'; S.dialog=false; showScreen('menu'); $('obj').innerHTML=''; $('stats').innerHTML=''; };
+$('bResume').onclick = () => { S.paused=false; showScreen(null); $('pause').style.display='none'; lockPointer(); };
+
+function retryStory(){
+  S.dead = false; S.paused=false; showScreen(null); $('over').style.display='none';
+  S.pos.set(S.checkpoint.x, 0, S.checkpoint.z); S.stamina=1;
+  for(const k of keis){ k.active=false; k.g.visible=false; }
+  const n = Math.max(1, Math.min(6, S.logs+1));
+  for(let i=0;i<n;i++) spawnKei();
+  lockPointer();
+}
+
+/* ---------- gameplay ---------- */
+function collide(nx, nz){
+  let x=nx, z=nz;
+  for(const s of solid){
+    const dx=x-s.x, dz=z-s.z, d=Math.hypot(dx,dz), min=s.r+.5;
+    if(d<min && d>.001){ x=s.x+dx/d*min; z=s.z+dz/d*min; }
+  }
+  x = Math.max(-WORLD, Math.min(WORLD, x)); z = Math.max(-WORLD, Math.min(WORLD, z));
+  return [x,z];
+}
+const fwd = new THREE.Vector3(), tmp = new THREE.Vector3();
+function update(dt){
+  S.t += dt;
+  if(S.toastT>0){ S.toastT-=dt; if(S.toastT<=0) $('toast').style.opacity=0; }
+  tickDialog(dt);
+  if(jupiter) jupiter.rotation.y += dt*.02;
+  if(!S.playing || S.paused || S.dialog || S.dead){ renderCamera(); return; }
+
+  // movement
+  const mv = (keysDown.KeyW||keysDown.ArrowUp?1:0) - (keysDown.KeyS||keysDown.ArrowDown?1:0);
+  const st = (keysDown.KeyD||keysDown.ArrowRight?1:0) - (keysDown.KeyA||keysDown.ArrowLeft?1:0);
+  if(keysDown.ArrowLeft && document.pointerLockElement!==canvas) S.yaw += 1.8*dt;
+  if(keysDown.ArrowRight && document.pointerLockElement!==canvas) S.yaw -= 1.8*dt;
+  const sprint = (keysDown.ShiftLeft||keysDown.ShiftRight) && S.stamina>.02 && (mv||st);
+  const speed = sprint ? 9.2 : 5.2;
+  S.stamina = Math.max(0, Math.min(1, S.stamina + (sprint ? -.28 : .16)*dt));
+  const sy=Math.sin(S.yaw), cy=Math.cos(S.yaw);
+  let dx = (-sy*mv + cy*st), dz = (-cy*mv - sy*st);
+  const len = Math.hypot(dx,dz) || 1;
+  if(mv||st){ const [nx,nz] = collide(S.pos.x + dx/len*speed*dt, S.pos.z + dz/len*speed*dt); S.pos.x=nx; S.pos.z=nz; }
+  const gy = H(S.pos.x,S.pos.z);
+  S.pos.y = gy;
+
+  // pickups
+  for(const l of pickups.logs){
+    if(l.got) continue;
+    l.b.rotation.y += dt*2; l.b.position.y = 1 + Math.sin(S.t*3+l.i)*.15;
+    if(Math.hypot(l.x-S.pos.x, l.z-S.pos.z) < 2.4){
+      l.got = true; l.g.visible = false; S.logs++; blip(1200,.2,.07);
+      S.checkpoint = {x:l.x, z:l.z};
+      const data = LOGS[l.i];
+      showDialog('RECORDING ' + (l.i+1) + '/5 · ' + data[0], data[1], () => {
+        if(S.logs>=5){
+          beaconLight.intensity = 2.2; beaconMat.color.set(0xffffff);
+          toast('ALL FIVE RECOVERED. Return to your pod!', 5000);
+        } else { spawnKei(); toast('Another Kie has noticed you.'); }
+        setObj();
+      });
+      setObj();
+    }
+  }
+  for(const s of pickups.samples){
+    if(s.got) continue;
+    s.c.rotation.y += dt*2.4; s.c.position.y = 1.2 + Math.sin(S.t*3)*.18;
+    if(Math.hypot(s.x-S.pos.x, s.z-S.pos.z) < 2.2){
+      s.got = true; s.g.visible = false; S.samples++; blip(1000,.12,.06); setObj();
+      if(S.samples===12) toast('All samples collected!');
+    }
+  }
+  if(S.mode==='explore'){
+    for(const lm of landmarks){
+      if(!lm.found && Math.hypot(lm.x-S.pos.x, lm.z-S.pos.z)<14){
+        lm.found = true; S.found++; blip(520,.25,.06); toast('DISCOVERED: ' + lm.name.toUpperCase() + '\n' + (LANDMARK_LORE[lm.name]||''), 6000); setObj();
+      }
+    }
+  }
+
+  // keis
+  let nearest = 999, litNow = false;
+  camera.getWorldDirection(fwd);
+  for(const k of keis){
+    if(!k.active) continue;
+    const dxk = S.pos.x - k.x, dzk = S.pos.z - k.z, d = Math.hypot(dxk,dzk);
+    nearest = Math.min(nearest, d);
+    // lit check
+    tmp.set(k.x-camera.position.x, H(k.x,k.z)+1.8-camera.position.y, k.z-camera.position.z);
+    const dist3 = tmp.length(); tmp.normalize();
+    k.lit = S.torch && dist3 < 38 && fwd.dot(tmp) > .93;
+    if(k.lit) litNow = true;
+    // safe zone around lit beacon
+    const safe = S.logs>=5 && Math.hypot(k.x,k.z) < 16;
+    let sp = 2.8 + S.logs*.45 + Math.min(1.2, S.t/240);
+    if(k.lit) sp *= .08;
+    if(safe) sp = 0;
+    if(d>130){ // too far: bring it back around
+      const a = Math.random()*Math.PI*2; k.x = S.pos.x+Math.cos(a)*70; k.z = S.pos.z+Math.sin(a)*70;
+    }
+    if(!safe){
+      // keis creep faster when you are not looking at them
+      const lookDot = fwd.dot(tmp);
+      if(lookDot < .2) sp *= 1.25;
+      k.x += dxk/d*sp*dt; k.z += dzk/d*sp*dt;
+    } else { k.x += (k.x>0?1:-1)*3*dt; }
+    k.phase += dt*(k.lit?0:6);
+    const kg = H(k.x,k.z);
+    k.g.position.set(k.x, kg, k.z);
+    k.g.rotation.y = Math.atan2(dxk, dzk);
+    k.g.rotation.z = Math.sin(k.phase*.6)*.1; k.g.position.y += Math.abs(Math.sin(k.phase))*.25*(k.lit?0:1);
+    k.jT -= dt;
+    if(d < 70 && k.jT <= 0){
+      const side = Math.sin(Math.atan2(k.x-S.pos.x, k.z-S.pos.z) - (S.yaw+Math.PI));
+      jingle(Math.min(.12, 2.2/(d+8)), side);
+      k.jT = (.25 + d/45) * (.6 + Math.random()*.8) * (k.lit?2.2:1);
+    }
+    if(d < 1.7 && !safe){ kieScream(); try{speechSynthesis.cancel();}catch(e){} return caught(); }
+  }
+  chantT = (typeof chantT==='number'?chantT:12) - dt;
+  if(chantT<=0 && nearest<35 && S.mode==='story'){ toast(KIE_CHANTS[Math.floor(Math.random()*KIE_CHANTS.length)], 2600); chantT = 14+Math.random()*10; kieChant(Math.min(1,1.3-nearest/40)); }
+  // ending trigger
+  if(S.mode==='story' && S.logs>=5 && !S.ending && Math.hypot(S.pos.x, S.pos.z) < 7){
+    S.ending = true;
+    for(const k of keis){ k.active=false; k.g.visible=false; }
+    showDialog(OUTRO[0][0], OUTRO.map(o=>o[1]), () => {
+      S.playing=false; document.exitPointerLock&&document.exitPointerLock();
+      $('overT').textContent='YOU ESCAPED'; $('overS').textContent='STORY COMPLETE';
+      $('overP').textContent='Five creators did not make it. The black box did. Thanks for playing. Try Explore Mode to roam Jupiter in peace.';
+      $('bRetry').textContent='PLAY AGAIN'; showScreen('over');
+    });
+    dlgState.title = OUTRO[0][0];
+  }
+
+  // danger feedback
+  const danger = nearest<30 ? (1 - nearest/30) : 0;
+  $('danger').style.opacity = (danger*.55).toFixed(2);
+  $('static').style.opacity = Math.max(S.dialog?.12:0, danger>.35 ? (danger-.3)*.35 : 0).toFixed(2);
+  if(hissGain) hissGain.gain.value = danger*danger*.12;
+  if(droneGain) droneGain.gain.value = .03 + danger*.05;
+  torch.intensity = S.torch ? 1.6 + (danger>.5 && !litNow ? (Math.random()-.5)*1.0 : 0) : 0;
+
+  // HUD stats
+  $('stats').innerHTML = `LIGHT: ${S.torch?'ON':'OFF'}<br>STAMINA <span id="bar"><i style="width:${Math.round(S.stamina*100)}%"></i></span>`
+    + (S.mode==='story' ? `<br>KIES NEAR: ${keis.filter(k=>k.active && Math.hypot(k.x-S.pos.x,k.z-S.pos.z)<60).length}` : '');
+  renderCamera();
+}
+function renderCamera(){
+  const bob = (S.playing && !S.dialog && (keysDown.KeyW||keysDown.KeyS||keysDown.KeyA||keysDown.KeyD)) ? Math.sin(S.t*11)*.06 : 0;
+  camera.position.set(S.pos.x, S.pos.y + 1.7 + bob, S.pos.z);
+  camera.rotation.order = 'YXZ'; camera.rotation.set(S.pitch, S.yaw, 0);
+}
+function caught(){
+  S.dead = true; document.exitPointerLock&&document.exitPointerLock();
+  $('danger').style.opacity = 0; $('static').style.opacity = 0;
+  if(hissGain) hissGain.gain.value = 0;
+  $('overT').textContent = 'SIGNAL LOST';
+  $('overS').textContent = 'STREAM ENDED';
+  $('overP').textContent = 'The light went out. Something very tall wore your voice. Your recordings are safe. Resume from your last checkpoint.';
+  $('bRetry').textContent = 'TRY AGAIN';
+  showScreen('over');
+}
+
+/* ---------- main loop ---------- */
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(.05, (now-last)/1000); last = now;
+  update(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+S.pos.set(0, H(0,14), 14); renderCamera();
+requestAnimationFrame(loop);
+
+// small hook for automated testing
+window.__game = {S, keis, pickups, startGame, H};
+})();
+</script>
+</body>
+</html>
