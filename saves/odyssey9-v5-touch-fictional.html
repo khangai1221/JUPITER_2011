@@ -136,11 +136,11 @@ const PIXEL = 4;
    chant) reads from this block. "last" for Mateo is also what the Kies chant.
    ========================================================================== */
 const CREW = {
-  player:   { first:'Dex',      last:'Dalloway', rank:'Commander' },
-  teddy:    { first:'Teddy',    last:'Watts',    role:'Flight Engineer' },
-  mateo:    { first:'Mateo',    last:'Algo',      middle:'O.', role:'Mission Specialist' },
-  maya:     { first:'Maya',     last:'Monroe',    title:'Dr.', role:'Science Officer' },
-  brix:     { first:'Brix',     last:'Tanner',    role:'Pilot' },
+  player:   { first:'Case',     middle:'D.', last:'Baker', rank:'Commander' },
+  teddy:    { first:'Darren',   last:'Watkins Jr', role:'Flight Engineer' },
+  mateo:    { first:'Mateo',    middle:'O.', last:'Algo', role:'Mission Specialist' },
+  maya:     { first:'Forrest',  middle:'Tucker', last:'Waldron', role:'Pilot' },
+  brix:     { first:'Joseph',   middle:'J.', last:'Bartolozzi', title:'Dr.', role:'Science Officer' },
   director: { first:'Nicholas', last:'Stewart' }
 };
 function crewVal(c,f){
@@ -269,7 +269,7 @@ function say(text, pitch=.1, rate=.55, vol=.8){
     const u=new SpeechSynthesisUtterance(fill(text)); u.pitch=pitch; u.rate=rate; u.volume=vol; speechSynthesis.cancel(); speechSynthesis.speak(u);
   }catch(e){}
 }
-const CHANTS=['Keys. Keys. Keys.','O {mateo.last}. O {mateo.last}.','Keys, keys, keys, keys.','Oh {mateo.last}.'];
+const CHANTS=['Keys. Keys. Keys.','O {maya.last}. O {maya.last}.','Keys, keys, keys, keys.','Oh {maya.last}.'];
 const kieChant = (vol=.8) => say(CHANTS[Math.floor(Math.random()*CHANTS.length)], .1, .55, vol);
 const stopSpeech = () => { try{ speechSynthesis.cancel(); }catch(e){} };
 
@@ -746,9 +746,9 @@ function runBeat(){
   }
   else if(id==='fwd'){
     showDialog('{mateo.upper} · FORWARD SECTION',[
-      '{mateo.firstu}: Commander? I am restabilizing cabin pressure up front. The vents are making a noise.',
-      '{mateo.firstu}: Listen. Something is chanting in the walls. Keys. Keys. Keys. O {mateo.last}. O {mateo.last}. They are saying my name.',
-      '{mateo.firstu}: HELP! THE KEYS ARE CHASING ME! THEY ARE CHASING ME!'
+      '{maya.firstu}: Commander? I am restabilizing cabin pressure up front. The vents are making a noise.',
+      '{maya.firstu}: Listen. Something is chanting in the walls. Keys. Keys. Keys. O {maya.last}. O {maya.last}. They are saying my name.',
+      '{maya.firstu}: HELP! THE KEYS ARE CHASING ME! THEY ARE CHASING ME!'
     ],()=>{
       kieChant(1); jingle(.14); const n=NPC.mateo; let t=0;
       const run=setInterval(()=>{ t+=.05; n.position.x+=.35; n.position.z-=.08; if(t>1.3){ clearInterval(run); npcTaken(n,0);
